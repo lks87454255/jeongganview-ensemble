@@ -50,6 +50,11 @@ INSTRUMENTS = {
     "gayageum": {"name": "가야금", "fmin": 80.0, "fmax": 800.0, "sustain": False},
     "geomungo": {"name": "거문고", "fmin": 60.0, "fmax": 500.0, "sustain": False},
     "yanggeum": {"name": "양금", "fmin": 120.0, "fmax": 1000.0, "sustain": False},
+    # 산조대금(2026-11-13): 정악대금보다 짧고 소리가 날카롭다. AIHub 원본 WAV 대신 이 레포의
+    #   대금 산조 독주(ensemble/*_민속악_산조, leadKey=daegeum — 원장현류) 대금 stem(m4a)을 소스로 쓴다.
+    #   사용: python3 build_instruments.py --from-ensemble --inst sanjodaegeum
+    "sanjodaegeum": {"name": "산조대금", "stem": "대금", "fmin": 200.0, "fmax": 1800.0, "sustain": True,
+                     "ensemble": {"genreSub": "산조", "leadKey": "daegeum", "mode": "solo"}},
 }
 
 HOP = 240            # 5ms @48k
@@ -283,29 +288,63 @@ def render_preview(y, loop, seconds=3.0):
 
 
 # ── main ──────────────────────────────────────────────────────
+def ensemble_stems(here, cfg, stem_name):
+    """ensemble/<곡>/stems/<곡>_<stem>.m4a 중 cfg['ensemble'] 조건(meta.json)에 맞는 곡을 WAV 로 풀어 경로 목록을 돌려준다."""
+    import subprocess
+    import tempfile
+    cond = cfg.get("ensemble") or {}
+    root = os.path.join(here, "ensemble")
+    tmp = os.path.join(tempfile.gettempdir(), f"build_instruments_{stem_name}")
+    os.makedirs(tmp, exist_ok=True)
+    out = []
+    for song in sorted(os.listdir(root)):
+        meta_path = os.path.join(root, song, f"{song}.meta.json")
+        m4a = os.path.join(root, song, "stems", f"{song}_{stem_name}.m4a")
+        if not (os.path.isfile(meta_path) and os.path.isfile(m4a)):
+            continue
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f)
+        if any(meta.get(k) != v for k, v in cond.items()):
+            continue
+        wav = os.path.join(tmp, f"{nfc(song)}_{stem_name}.wav")
+        if not os.path.isfile(wav):
+            subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@48000", "-c", "1", m4a, wav], check=True)
+        out.append(wav)
+    print(f"🎧 ensemble 에서 {len(out)}곡 stem 사용 ({cond})")
+    return out
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", required=True)
+    ap.add_argument("--source", help="AIHub 원본 폴더(01.원천데이터 가 든 곳)")
+    ap.add_argument("--from-ensemble", action="store_true",
+                    help="이 레포 ensemble/ 의 stem(m4a)을 소스로 쓴다(악기 설정의 ensemble 조건으로 곡을 고름, macOS afconvert 필요)")
     ap.add_argument("--inst", required=True, choices=sorted(INSTRUMENTS))
     ap.add_argument("--out", default=here)
     ap.add_argument("--preview", help="루프 이어붙인 3초 미리듣기 WAV 출력 폴더 (레포 밖 권장)")
     args = ap.parse_args()
 
     cfg = INSTRUMENTS[args.inst]
-    src_root = os.path.expanduser(args.source)
-    raw_root = next(os.path.join(src_root, d) for d in os.listdir(src_root) if nfc(d) == "01.원천데이터")
+    stem_name = cfg.get("stem", cfg["name"])
     stems = []
-    for dp, _ds, fs in os.walk(raw_root):
-        for f in fs:
-            if nfc(f).endswith(f"_{cfg['name']}.wav"):
-                stems.append(os.path.join(dp, f))
+    if args.from_ensemble:
+        stems = ensemble_stems(here, cfg, stem_name)
+    else:
+        if not args.source:
+            raise SystemExit("❌ --source 또는 --from-ensemble 이 필요합니다")
+        src_root = os.path.expanduser(args.source)
+        raw_root = next(os.path.join(src_root, d) for d in os.listdir(src_root) if nfc(d) == "01.원천데이터")
+        for dp, _ds, fs in os.walk(raw_root):
+            for f in fs:
+                if nfc(f).endswith(f"_{stem_name}.wav"):
+                    stems.append(os.path.join(dp, f))
     if not stems:
-        raise SystemExit(f"❌ '{cfg['name']}' stem 이 없습니다")
+        raise SystemExit(f"❌ '{stem_name}' stem 이 없습니다")
 
     candidates = []
     for p in sorted(stems):
-        song = nfc(os.path.basename(p))[: -len(f"_{cfg['name']}.wav")]
+        song = nfc(os.path.basename(p))[: -len(f"_{stem_name}.wav")]
         print(f"🎼 {song}: 분석 중…", flush=True)
         x = load_mono(p)
         f0, rms = yin_track(x, OUT_SR, cfg["fmin"], cfg["fmax"])
