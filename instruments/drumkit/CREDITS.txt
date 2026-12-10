@@ -1,0 +1,3 @@
+드럼 샘플 원본: Virtuosity Drums (Versilian Studios LLC · Karoryfer Samples)
+https://github.com/sfzinstruments/virtuosity_drums
+라이선스: CC0 1.0 Universal (퍼블릭 도메인 헌정). build_drumkit.py 로 마이크를 섞고 잘라 만들었다.
